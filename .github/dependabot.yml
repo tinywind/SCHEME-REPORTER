@@ -15,6 +15,9 @@ updates:
   # stripping the custom jdk.serialFilter guard; update via `./gradlew wrapper` instead.
   ignore:
   - dependency-name: gradle-wrapper
+  - dependency-name: '*'
+    update-types:
+    - version-update:semver-major
   groups:
     minor-and-patch:
       patterns:
@@ -24,6 +27,10 @@ updates:
       - patch
 - package-ecosystem: maven
   directory: /
+  ignore:
+  - dependency-name: '*'
+    update-types:
+    - version-update:semver-major
   schedule:
     interval: weekly
     day: monday
@@ -42,6 +49,10 @@ updates:
       - patch
 - package-ecosystem: github-actions
   directory: /
+  ignore:
+  - dependency-name: '*'
+    update-types:
+    - version-update:semver-major
   schedule:
     interval: weekly
     day: monday
