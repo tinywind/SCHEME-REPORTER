@@ -24,7 +24,7 @@
     <properties>
         <jooq.version>3.21.10</jooq.version>
         <itextpdf.version>9.8.1</itextpdf.version>
-        <docx4j.version>17.3.6</docx4j.version>
+        <docx4j.version>17.3.7</docx4j.version>
     </properties>
 
     <dependencies>
