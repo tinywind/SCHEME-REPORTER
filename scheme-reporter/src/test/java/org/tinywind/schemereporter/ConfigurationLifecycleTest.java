@@ -1,16 +1,23 @@
 package org.tinywind.schemereporter;
 
+import jakarta.xml.bind.JAXB;
 import org.jooq.meta.SchemaDefinition;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 import org.tinywind.schemereporter.jaxb.Configuration;
 import org.tinywind.schemereporter.jaxb.Database;
 import org.tinywind.schemereporter.jaxb.Generator;
 import org.tinywind.schemereporter.jaxb.Jdbc;
+import org.tinywind.schemereporter.util.FileUtils;
 
 import java.io.ByteArrayInputStream;
 import java.io.Closeable;
+import java.io.File;
 import java.io.IOException;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -21,6 +28,9 @@ import static org.junit.Assert.*;
 public class ConfigurationLifecycleTest {
     private static final String SETTINGS = "<jdbc><driverClass>org.h2.Driver</driverClass></jdbc>"
             + "<database><url>jdbc:h2:mem:test</url><user>sa</user><password/></database>";
+
+    @Rule
+    public TemporaryFolder temporary = new TemporaryFolder(new File("target"));
 
     @Test
     public void rejectsMissingSettingsBeforeLoadingADriver() {
@@ -93,6 +103,36 @@ public class ConfigurationLifecycleTest {
                 }
             }
         }
+    }
+
+    @Test
+    public void outputDirectoryCanBeCreatedAndReused() throws Exception {
+        File directory = new File(temporary.getRoot(), "nested/output");
+        File first = FileUtils.getOutputFile(directory.toString(), "html", "PUBLIC", null);
+        assertTrue(directory.isDirectory());
+        Files.createFile(first.toPath());
+        assertEquals(new File(directory, "PUBLIC (1).html"),
+                FileUtils.getOutputFile(directory.toString(), "html", "PUBLIC", null));
+        assertThrows(IllegalStateException.class,
+                () -> FileUtils.getOutputFile(first.toString(), "html", "PUBLIC", null));
+    }
+
+    @Test
+    public void xmlRoundTripPreservesTheConfiguredReportContract() throws Exception {
+        String jdbcUrl = "jdbc:h2:mem:roundtrip_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
+        Configuration configuration = new Configuration().withJdbc(new Jdbc().withDriverClass("org.h2.Driver"))
+                .withDatabase(new Database().withUrl(jdbcUrl).withUser("sa").withPassword("")
+                        .withInputSchema("PUBLIC").withIncludes("AUTHORS|BOOKS").withExcludes(""))
+                .withGenerator(new Generator().withReporterClass("pdf")
+                        .withOutputDirectory(temporary.newFolder("xml").getAbsolutePath())
+                        .withTemplate(""));
+        StringWriter xml = new StringWriter();
+        JAXB.marshal(configuration, xml);
+        Configuration loaded = SchemeReporter.load(new ByteArrayInputStream(xml.toString().getBytes(StandardCharsets.UTF_8)));
+        assertEquals(jdbcUrl, loaded.getDatabase().getUrl());
+        assertEquals("PUBLIC", loaded.getDatabase().getInputSchema());
+        assertEquals("pdf", loaded.getGenerator().getReporterClass());
+        assertEquals("org.h2.Driver", loaded.getJdbc().getDriverClass());
     }
 
     public static class RecordingReporter implements Reportable, Closeable {

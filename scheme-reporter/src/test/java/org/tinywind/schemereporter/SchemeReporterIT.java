@@ -29,8 +29,8 @@ import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.List;
 
-public class SchemeReporterTest {
-    private static final Logger log = LoggerFactory.getLogger(SchemeReporterTest.class);
+public class SchemeReporterIT {
+    private static final Logger log = LoggerFactory.getLogger(SchemeReporterIT.class);
     private final String header = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>" +
             "<configuration>" +
             "    <jdbc>" +

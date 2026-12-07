@@ -5,7 +5,6 @@ import com.itextpdf.kernel.pdf.PdfReader;
 import com.itextpdf.kernel.pdf.canvas.parser.PdfTextExtractor;
 import guru.nidi.graphviz.engine.Graphviz;
 import guru.nidi.graphviz.engine.GraphvizJdkEngine;
-import jakarta.xml.bind.JAXB;
 import org.apache.poi.ss.usermodel.*;
 import org.junit.*;
 import org.junit.rules.TemporaryFolder;
@@ -13,7 +12,6 @@ import org.tinywind.schemereporter.jaxb.Configuration;
 import org.tinywind.schemereporter.jaxb.Database;
 import org.tinywind.schemereporter.jaxb.Generator;
 import org.tinywind.schemereporter.jaxb.Jdbc;
-import org.tinywind.schemereporter.util.FileUtils;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -27,32 +25,39 @@ import java.util.zip.ZipFile;
 
 import static org.junit.Assert.*;
 
-public class ReportExportContractTest {
+public class ReportExportContractIT {
+    private static String sharedJdbcUrl;
+
     @Rule
     public TemporaryFolder temporary = new TemporaryFolder(new File("target"));
-    private String jdbcUrl;
 
     @BeforeClass
-    public static void useJavaGraphvizEngine() {
+    public static void prepareSharedEnvironment() throws Exception {
         Graphviz.useEngine(new GraphvizJdkEngine());
+        sharedJdbcUrl = createRelatedTablesDatabase();
     }
 
-    @Before
-    public void createRelatedTables() throws Exception {
-        jdbcUrl = "jdbc:h2:mem:report_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
-        try (Connection connection = DriverManager.getConnection(jdbcUrl, "sa", "");
+    @AfterClass
+    public static void shutdownSharedEnvironment() throws Exception {
+        shutdownMemoryDatabase(sharedJdbcUrl);
+        sharedJdbcUrl = null;
+    }
+
+    private static String createRelatedTablesDatabase() throws Exception {
+        String url = "jdbc:h2:mem:report_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1";
+        try (Connection connection = DriverManager.getConnection(url, "sa", "");
              Statement statement = connection.createStatement()) {
             statement.execute("CREATE TABLE authors (id BIGINT CONSTRAINT pk_authors PRIMARY KEY, name VARCHAR(80) NOT NULL)");
             statement.execute("CREATE TABLE books (id BIGINT PRIMARY KEY, author_id BIGINT NOT NULL, title VARCHAR(120), CONSTRAINT book_author FOREIGN KEY(author_id) REFERENCES authors(id))");
             statement.execute("COMMENT ON COLUMN books.title IS 'Title & note'");
             statement.execute("COMMENT ON TABLE books IS 'Books & editions'");
         }
+        return url;
     }
 
-    @After
-    public void closeMemoryDatabase() throws Exception {
-        if (jdbcUrl != null) {
-            try (Connection connection = DriverManager.getConnection(jdbcUrl, "sa", "");
+    private static void shutdownMemoryDatabase(String url) throws Exception {
+        if (url != null) {
+            try (Connection connection = DriverManager.getConnection(url, "sa", "");
                  Statement statement = connection.createStatement()) {
                 statement.execute("SHUTDOWN");
             }
@@ -73,54 +78,52 @@ public class ReportExportContractTest {
 
     @Test
     public void enumColumnLinksToItsHeading() throws Exception {
-        try (Connection connection = DriverManager.getConnection(jdbcUrl, "sa", "");
-             Statement statement = connection.createStatement()) {
-            statement.execute("CREATE DOMAIN book_state AS ENUM ('pending', 'sent')");
-            statement.execute("ALTER TABLE books ADD state book_state");
-        }
-        Path directory = temporary.newFolder("enum").toPath();
-        Configuration config = configuration("html", directory, null);
-        config.getDatabase().setIncludes("AUTHORS|BOOKS|BOOK_STATE");
-        SchemeReporter.generate(config);
+        String isolatedUrl = createRelatedTablesDatabase();
+        try {
+            try (Connection connection = DriverManager.getConnection(isolatedUrl, "sa", "");
+                 Statement statement = connection.createStatement()) {
+                statement.execute("CREATE DOMAIN book_state AS ENUM ('pending', 'sent')");
+                statement.execute("ALTER TABLE books ADD state book_state");
+            }
+            Path directory = temporary.newFolder("enum").toPath();
+            Configuration config = configuration(isolatedUrl, "html", directory, null);
+            config.getDatabase().setIncludes("AUTHORS|BOOKS|BOOK_STATE");
+            SchemeReporter.generate(config);
 
-        String html = Files.readString(directory.resolve("PUBLIC.html"));
-        assertTrue(html, html.contains("id=\"enum$BOOK_STATE\""));
-        assertTrue(html, html.contains("href=\"#enum$BOOK_STATE\""));
+            String html = Files.readString(directory.resolve("PUBLIC.html"));
+            assertTrue(html, html.contains("id=\"enum$BOOK_STATE\""));
+            assertTrue(html, html.contains("href=\"#enum$BOOK_STATE\""));
+        } finally {
+            shutdownMemoryDatabase(isolatedUrl);
+        }
     }
 
     @Test
     public void overviewIncludesOneEdgePerPairOfReportedTables() throws Exception {
-        try (Connection connection = DriverManager.getConnection(jdbcUrl, "sa", "");
-             Statement statement = connection.createStatement()) {
-            statement.execute("CREATE SCHEMA archive");
-            statement.execute("CREATE TABLE archive.authors (id BIGINT PRIMARY KEY)");
-            statement.execute("CREATE TABLE archive.warehouses (id BIGINT PRIMARY KEY)");
-            statement.execute("ALTER TABLE authors ADD archived_id BIGINT REFERENCES archive.authors(id)");
-            statement.execute("ALTER TABLE books ADD warehouse_id BIGINT REFERENCES archive.warehouses(id)");
-            statement.execute("ALTER TABLE books ADD editor_id BIGINT REFERENCES authors(id)");
+        String isolatedUrl = createRelatedTablesDatabase();
+        try {
+            try (Connection connection = DriverManager.getConnection(isolatedUrl, "sa", "");
+                 Statement statement = connection.createStatement()) {
+                statement.execute("CREATE SCHEMA archive");
+                statement.execute("CREATE TABLE archive.authors (id BIGINT PRIMARY KEY)");
+                statement.execute("CREATE TABLE archive.warehouses (id BIGINT PRIMARY KEY)");
+                statement.execute("ALTER TABLE authors ADD archived_id BIGINT REFERENCES archive.authors(id)");
+                statement.execute("ALTER TABLE books ADD warehouse_id BIGINT REFERENCES archive.warehouses(id)");
+                statement.execute("ALTER TABLE books ADD editor_id BIGINT REFERENCES authors(id)");
+            }
+            Path directory = temporary.newFolder("overview").toPath();
+            Configuration config = configuration(isolatedUrl, "html", directory, null);
+            config.getDatabase().setIncludes("AUTHORS|BOOKS|WAREHOUSES");
+            SchemeReporter.generate(config);
+
+            String html = Files.readString(directory.resolve("PUBLIC.html"));
+            String overview = html.substring(html.indexOf("<svg"), html.indexOf("</svg>"));
+            assertEquals(2, overview.split("class=\"node\"", -1).length - 1);
+            assertEquals(1, overview.split("class=\"edge\"", -1).length - 1);
+            assertFalse(overview, overview.contains("WAREHOUSES"));
+        } finally {
+            shutdownMemoryDatabase(isolatedUrl);
         }
-        Path directory = temporary.newFolder("overview").toPath();
-        Configuration config = configuration("html", directory, null);
-        config.getDatabase().setIncludes("AUTHORS|BOOKS|WAREHOUSES");
-        SchemeReporter.generate(config);
-
-        String html = Files.readString(directory.resolve("PUBLIC.html"));
-        String overview = html.substring(html.indexOf("<svg"), html.indexOf("</svg>"));
-        assertEquals(2, overview.split("class=\"node\"", -1).length - 1);
-        assertEquals(1, overview.split("class=\"edge\"", -1).length - 1);
-        assertFalse(overview, overview.contains("WAREHOUSES"));
-    }
-
-    @Test
-    public void outputDirectoryCanBeCreatedAndReused() throws Exception {
-        File directory = new File(temporary.getRoot(), "nested/output");
-        File first = FileUtils.getOutputFile(directory.toString(), "html", "PUBLIC", null);
-        assertTrue(directory.isDirectory());
-        Files.createFile(first.toPath());
-        assertEquals(new File(directory, "PUBLIC (1).html"),
-                FileUtils.getOutputFile(directory.toString(), "html", "PUBLIC", null));
-        assertThrows(IllegalStateException.class,
-                () -> FileUtils.getOutputFile(first.toString(), "html", "PUBLIC", null));
     }
 
     @Test
@@ -185,29 +188,17 @@ public class ReportExportContractTest {
         assertFalse(html, html.contains("th:text"));
     }
 
-    @Test
-    public void xmlRoundTripPreservesTheConfiguredReportContract() throws Exception {
-        Configuration configuration = configuration("pdf", temporary.newFolder("xml").toPath(), null);
-        StringWriter xml = new StringWriter();
-        JAXB.marshal(configuration, xml);
-        Configuration loaded = SchemeReporter.load(new ByteArrayInputStream(xml.toString().getBytes(StandardCharsets.UTF_8)));
-        assertEquals(jdbcUrl, loaded.getDatabase().getUrl());
-        assertEquals("PUBLIC", loaded.getDatabase().getInputSchema());
-        assertEquals("pdf", loaded.getGenerator().getReporterClass());
-        assertEquals("org.h2.Driver", loaded.getJdbc().getDriverClass());
-    }
-
     private Path generate(String type, Path template) throws Exception {
         Path directory = temporary.newFolder(type).toPath();
-        SchemeReporter.generate(configuration(type, directory, template));
+        SchemeReporter.generate(configuration(sharedJdbcUrl, type, directory, template));
         Path output = directory.resolve("PUBLIC." + ("excel".equals(type) ? "xlsx" : type));
         assertTrue("Missing " + output, Files.isRegularFile(output));
         return output;
     }
 
-    private Configuration configuration(String type, Path directory, Path template) {
+    private Configuration configuration(String url, String type, Path directory, Path template) {
         return new Configuration().withJdbc(new Jdbc().withDriverClass("org.h2.Driver"))
-                .withDatabase(new Database().withUrl(jdbcUrl).withUser("sa").withPassword("")
+                .withDatabase(new Database().withUrl(url).withUser("sa").withPassword("")
                         .withInputSchema("PUBLIC").withIncludes("AUTHORS|BOOKS").withExcludes(""))
                 .withGenerator(new Generator().withReporterClass(type).withOutputDirectory(directory.toString())
                         .withTemplate(template == null ? "" : template.toString()));

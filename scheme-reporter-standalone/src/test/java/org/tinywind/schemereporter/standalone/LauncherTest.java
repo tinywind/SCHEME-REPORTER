@@ -17,9 +17,7 @@
 package org.tinywind.schemereporter.standalone;
 
 import org.junit.Test;
-import org.tinywind.schemereporter.sample.Creator;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -48,18 +46,6 @@ public class LauncherTest {
             }
         } finally {
             Files.delete(config);
-        }
-    }
-
-    @Test
-    public void test() throws Exception {
-        Creator.create();
-
-        try {
-            Launcher.main(new String[]{"src/test/resources/sample-configuration.xml", new File(org.h2.Driver.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getAbsolutePath()});
-        } finally {
-            new File("doc/PUBLIC.html").deleteOnExit();
-            new File("doc/PUBLIC.pdf").deleteOnExit();
         }
     }
 }

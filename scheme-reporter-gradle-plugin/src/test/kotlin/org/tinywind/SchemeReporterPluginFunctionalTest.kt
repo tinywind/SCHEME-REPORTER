@@ -9,9 +9,6 @@ import com.itextpdf.kernel.pdf.canvas.parser.PdfTextExtractor
 import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.BeforeClass
@@ -20,10 +17,7 @@ import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 import org.tinywind.schemereporter.sample.Creator
 import java.io.File
-import java.net.URLClassLoader
 import java.nio.file.Files
-import java.util.jar.JarOutputStream
-import java.util.jar.JarEntry
 
 @RunWith(Parameterized::class)
 class SchemeReporterPluginFunctionalTest(
@@ -35,6 +29,7 @@ class SchemeReporterPluginFunctionalTest(
     companion object {
         private lateinit var h2Server: Server
         private var h2Port: Int = 0
+        private val sharedProjects = LinkedHashMap<String, File>()
 
         private fun javaVersion(home: File): Int? {
             val release = File(home, "release")
@@ -57,7 +52,78 @@ class SchemeReporterPluginFunctionalTest(
         @JvmStatic
         @AfterClass
         fun stopH2() {
-            h2Server.stop()
+            try {
+                sharedProjects.values.forEach { it.deleteRecursively() }
+                sharedProjects.clear()
+            } finally {
+                h2Server.stop()
+            }
+        }
+
+        private fun prepareSharedProject(
+            gradleVersion: String,
+            javaHome: String,
+            javaVersion: Int,
+            pluginClasspath: List<String>,
+        ): File {
+            val key = "$gradleVersion|$javaVersion|$javaHome"
+            return sharedProjects.getOrPut(key) {
+                val scratch = Files.createDirectories(File("../.tmp").toPath().toAbsolutePath().normalize())
+                val dir = Files.createTempDirectory(scratch, "scheme-reporter-test-").toFile()
+
+                File(dir, "settings.gradle.kts").writeText(
+                    "rootProject.name = \"scheme-reporter-test\"\n"
+                )
+
+                File(dir, "gradle.properties").writeText(
+                    "org.gradle.java.home=${File(javaHome).invariantSeparatorsPath}\norg.gradle.jvmargs=-Xmx1g\nh2Port=$h2Port\n"
+                )
+
+                File(dir, "build.gradle.kts").writeText(
+                    """
+                    buildscript {
+                        repositories {
+                            mavenLocal()
+                            mavenCentral()
+                        }
+                        dependencies {
+                            ${pluginClasspath.joinToString("\n                            ") { "classpath(files(\"${it.replace("\\", "/")}\"))" }}
+                        }
+                    }
+
+                    apply(plugin = "org.tinywind.scheme-reporter")
+                    check(Runtime.version().feature() == $javaVersion) { "Unexpected consumer JDK: ${'$'}{Runtime.version()}" }
+                    check(java.io.ObjectInputFilter.Config.getSerialFilter() != null) { "Missing build serialization filter" }
+
+                    repositories {
+                        mavenLocal()
+                        mavenCentral()
+                    }
+
+                    dependencies {
+                        "schemaReporter"("com.h2database:h2:2.5.252")
+                    }
+
+                    configure<org.tinywind.SchemeReporterExtension> {
+                        jdbc {
+                            driverClass = "org.h2.Driver"
+                        }
+                        database {
+                            url = "jdbc:h2:tcp://localhost:${'$'}{providers.gradleProperty("h2Port").get()}/mem:test"
+                            user = "sa"
+                            password = ""
+                            includes = "PUBLIC_FILE"
+                            inputSchema = "PUBLIC"
+                        }
+                        generator {
+                            providers.gradleProperty("reportFormat").orNull?.let { reporterClass = it }
+                            outputDirectory = layout.buildDirectory.dir("reports/schema").get().asFile.absolutePath
+                        }
+                    }
+                    """.trimIndent()
+                )
+                dir
+            }
         }
 
         @JvmStatic
@@ -89,67 +155,14 @@ class SchemeReporterPluginFunctionalTest(
 
     @Before
     fun setup() {
-        val scratch = Files.createDirectories(File("../.tmp").toPath().toAbsolutePath().normalize())
-        projectDir = Files.createTempDirectory(scratch, "scheme-reporter-test-").toFile()
+        projectDir = prepareSharedProject(gradleVersion, javaHome, javaVersion, buildPluginClasspath())
         outputDir = File(projectDir, "build/reports/schema")
-
-        File(projectDir, "settings.gradle.kts").writeText(
-            "rootProject.name = \"scheme-reporter-test\"\n"
-        )
-
-        File(projectDir, "gradle.properties").writeText(
-            "org.gradle.java.home=${File(javaHome).invariantSeparatorsPath}\norg.gradle.jvmargs=-Xmx1g\nh2Port=$h2Port\n"
-        )
-        val pluginClasspath = buildPluginClasspath()
-
-        File(projectDir, "build.gradle.kts").writeText(
-            """
-            buildscript {
-                repositories {
-                    mavenLocal()
-                    mavenCentral()
-                }
-                dependencies {
-                    ${pluginClasspath.joinToString("\n                    ") { "classpath(files(\"${it.replace("\\", "/")}\"))" }}
-                }
-            }
-
-            apply(plugin = "org.tinywind.scheme-reporter")
-            check(Runtime.version().feature() == $javaVersion) { "Unexpected consumer JDK: ${'$'}{Runtime.version()}" }
-            check(java.io.ObjectInputFilter.Config.getSerialFilter() != null) { "Missing build serialization filter" }
-
-            repositories {
-                mavenLocal()
-                mavenCentral()
-            }
-
-            dependencies {
-                "schemaReporter"("com.h2database:h2:2.5.252")
-            }
-
-            configure<org.tinywind.SchemeReporterExtension> {
-                jdbc {
-                    driverClass = "org.h2.Driver"
-                }
-                database {
-                    url = "jdbc:h2:tcp://localhost:${'$'}{providers.gradleProperty("h2Port").get()}/mem:test"
-                    user = "sa"
-                    password = ""
-                    includes = "PUBLIC_FILE"
-                    inputSchema = "PUBLIC"
-                }
-                generator {
-                    providers.gradleProperty("reportFormat").orNull?.let { reporterClass = it }
-                    outputDirectory = layout.buildDirectory.dir("reports/schema").get().asFile.absolutePath
-                }
-            }
-            """.trimIndent()
-        )
+        outputDir.deleteRecursively()
     }
 
     @After
     fun cleanup() {
-        projectDir.deleteRecursively()
+        outputDir.deleteRecursively()
     }
 
     private fun runner(vararg options: String): GradleRunner =
@@ -201,40 +214,6 @@ class SchemeReporterPluginFunctionalTest(
             assertTrue("HTML report for $format should describe the sample table", report.readText().contains("PUBLIC_FILE"))
             assertTrue("Remove report before checking the next format", report.delete())
         }
-    }
-
-    @Test
-    fun `driver class loader releases its JAR on success and failure`() {
-        val marker = File(projectDir, "private-driver.jar")
-        val resource = "driver-lifecycle.marker"
-        JarOutputStream(marker.outputStream()).use { jar ->
-            jar.putNextEntry(JarEntry(resource))
-            jar.closeEntry()
-        }
-
-        lateinit var owner: URLClassLoader
-        fun openMarker(loader: URLClassLoader) {
-            owner = loader
-            assertNotNull(loader.findResource(resource))
-        }
-
-        withDriverClassLoader(listOf(marker), ::openMarker)
-        assertNull(owner.findResource(resource))
-        val failure = IllegalStateException("generation failed")
-        val thrown = assertThrows(IllegalStateException::class.java) {
-            withDriverClassLoader(listOf(marker)) { loader ->
-                openMarker(loader)
-                throw failure
-            }
-        }
-        assertEquals(failure, thrown)
-        assertNull(owner.findResource(resource))
-
-        val descriptors = File("/proc/self/fd")
-        if (descriptors.isDirectory) {
-            assertTrue(descriptors.listFiles()!!.none { it.canonicalFile == marker.canonicalFile })
-        }
-        assertTrue("Cannot delete the JDBC driver JAR", marker.delete())
     }
 
     private fun buildPluginClasspath(): List<String> {

@@ -28,13 +28,29 @@ dependencies {
     testImplementation("com.h2database:h2:2.5.252")
 }
 
-tasks.test {
+val kotlinPluginJar: String by lazy {
+    buildscript.configurations.getByName("classpath").resolvedConfiguration.resolvedArtifacts.single {
+        it.moduleVersion.id.group == "org.jetbrains.kotlin" && it.name == "kotlin-gradle-plugin"
+    }.file.absolutePath
+}
+
+tasks.withType<Test>().configureEach {
+    maxParallelForks = 1
     check(ObjectInputFilter.Config.getSerialFilter() != null) { "Use the protected Gradle wrapper for this build" }
     System.getProperty("jdk.serialFilter")?.let { systemProperty("jdk.serialFilter", it) }
-    val kotlinPlugin = buildscript.configurations.getByName("classpath").resolvedConfiguration.resolvedArtifacts.single {
-        it.moduleVersion.id.group == "org.jetbrains.kotlin" && it.name == "kotlin-gradle-plugin"
-    }
-    systemProperty("schemeReporterKotlinPluginJar", kotlinPlugin.file.absolutePath)
+    systemProperty("schemeReporterKotlinPluginJar", kotlinPluginJar)
+}
+
+tasks.test {
+    // Runs both unit tests and Gradle TestKit functional tests.
+}
+
+tasks.register<Test>("unitTest") {
+    description = "Runs fast unit and serialization guard tests without Gradle TestKit consumer builds."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    exclude("**/*FunctionalTest*")
 }
 
 tasks.wrapper {

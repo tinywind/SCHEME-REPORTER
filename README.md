@@ -135,6 +135,28 @@ The PDF reporter embeds NanumMyeongjo. The core and standalone distribution JARs
 
 For jOOQ's database and edition terms, see [jOOQ licensing](https://www.jooq.org/legal/licensing).
 
+## Verification
+
+Verification is split into a fast push gate and a full integration/compatibility suite:
+
+- Fast push gate (compiles all Maven and Gradle modules and runs fast unit + serialization-guard tests, capped at `MAVEN_THREADS=2` and `GRADLE_MAX_WORKERS=2`):
+  ```sh
+  make verify-push
+  ```
+- Full verification (`make verify` is an alias): runs the Maven unit (`*Test`) and Failsafe integration (`*IT`) suites, assembles the standalone distribution once, runs the full Gradle plugin unit + TestKit consumer compatibility suite, checks packaged JAR contents, and verifies the Gradle wrapper serialization-filter guard:
+  ```sh
+  make verify-full
+  ```
+
+Direct build-tool equivalents:
+
+- Fast Maven unit tests only: `mvn -B -ntp -T 2 -DskipITs -Dgpg.skip=true install`
+- Full Maven unit + integration tests: `mvn -B -ntp -T 2 -Dgpg.skip=true verify`
+- Fast Gradle plugin unit tests only: `(cd scheme-reporter-gradle-plugin && ./gradlew --max-workers=2 unitTest)`
+- Full Gradle plugin tests: `(cd scheme-reporter-gradle-plugin && ./gradlew --max-workers=2 test)`
+
+In GitHub Actions (`.github/workflows/dependency-compatibility.yml`), `pull_request` and `push` to `main` run the fast `verify-push` job (`make verify-push`), while `schedule` and manual `workflow_dispatch` run the full `linux-contracts` (Java 21/25) and `windows-serialization-guard` suites.
+
 ## Contributing
 
 Open an issue to report a problem or propose a change, or submit a pull request.
