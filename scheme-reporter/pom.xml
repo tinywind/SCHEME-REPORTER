@@ -24,7 +24,7 @@
     <properties>
         <jooq.version>3.21.10</jooq.version>
         <itextpdf.version>9.8.1</itextpdf.version>
-        <docx4j.version>17.3.7</docx4j.version>
+        <docx4j.version>17.3.8</docx4j.version>
     </properties>
 
     <dependencies>
@@ -144,7 +144,7 @@
         <dependency>
             <groupId>jakarta.xml.bind</groupId>
             <artifactId>jakarta.xml.bind-api</artifactId>
-            <version>4.0.5</version>
+            <version>4.0.6</version>
         </dependency>
 
         <dependency>
@@ -171,7 +171,7 @@
                 <plugin>
                     <groupId>org.codehaus.mojo</groupId>
                     <artifactId>jaxb2-maven-plugin</artifactId>
-                    <version>4.3.0</version>
+                    <version>4.3.1</version>
                 </plugin>
             </plugins>
         </pluginManagement>
