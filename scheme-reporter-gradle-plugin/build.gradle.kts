@@ -25,7 +25,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation(gradleTestKit())
     testImplementation("org.tinywind:scheme-reporter-sample-database:2.0.2")
-    testImplementation("com.h2database:h2:2.5.252")
+    testImplementation("com.h2database:h2:2.6.260")
 }
 
 val kotlinPluginJar: String by lazy {
