@@ -15,6 +15,10 @@ updates:
   # stripping the custom jdk.serialFilter guard; update via `./gradlew wrapper` instead.
   ignore:
   - dependency-name: gradle-wrapper
+  # CodeQL's Kotlin extractor (CLI 2.27.x) rejects Kotlin >= 2.4.30; lift once CodeQL supports newer Kotlin.
+  - dependency-name: jvm
+    versions:
+    - '>= 2.4.30'
   - dependency-name: '*'
     update-types:
     - version-update:semver-major
